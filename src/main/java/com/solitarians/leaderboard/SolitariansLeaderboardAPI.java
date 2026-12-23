@@ -1,9 +1,9 @@
 
 package com.solitarians.leaderboard;
 
+import ch.njol.skript.variables.Variables;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import ch.njol.skript.variables.Variables;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
@@ -16,6 +16,8 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class SolitariansLeaderboardAPI extends JavaPlugin {
 
@@ -55,75 +57,90 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
         List<Map<String, Object>> kills = new ArrayList<>();
         List<Map<String, Object>> elo = new ArrayList<>();
 
-        // SHARDS LEADERBOARD
+        // SHARDS
         for (int rank = 1; rank <= 10; rank++) {
+
             String name = resolve(
-                    "%ajlb_lb_skript_shards.uuid??0_" + rank + "_alltime_name%"
+                    "%ajlb_lb_skript_shards.uuid??0_" +
+                    rank + "_alltime_name%"
             );
 
             String value = resolve(
-                    "%ajlb_lb_skript_shards.uuid??0_" + rank + "_alltime_value%"
+                    "%ajlb_lb_skript_shards.uuid??0_" +
+                    rank + "_alltime_value%"
             );
 
             addEntry(shards, rank, name, value);
         }
 
-        // WEEKLY KILLS LEADERBOARD
+        // WEEKLY KILLS
         for (int rank = 1; rank <= 10; rank++) {
+
             String name = resolve(
-                    "%ajlb_lb_statistic_player_kills_" + rank + "_weekly_name%"
+                    "%ajlb_lb_statistic_player_kills_" +
+                    rank + "_weekly_name%"
             );
 
             String value = resolve(
-                    "%ajlb_lb_statistic_player_kills_" + rank + "_weekly_value%"
+                    "%ajlb_lb_statistic_player_kills_" +
+                    rank + "_weekly_value%"
             );
 
             addEntry(kills, rank, name, value);
         }
 
-        // COMBINED TTT + MEMORY MATCH ELO
+        // COMBINED ELO
         try {
+
             Object registry = Variables.getVariable(
                     "ttt.players::*",
                     null,
                     false
             );
 
+            Set<String> uniquePlayers = new LinkedHashSet<>();
+
             if (registry instanceof Map<?, ?> players) {
 
                 for (Object playerId : players.values()) {
 
-                    String uuid = String.valueOf(playerId);
+                    String uuid = clean(String.valueOf(playerId));
 
-                    if (uuid.isBlank()) {
-                        continue;
+                    if (isValidUUID(uuid)) {
+                        uniquePlayers.add(uuid);
                     }
-
-                    long tttElo = getElo("ttt.elo::" + uuid);
-                    long memoryElo = getElo("mm.elo::" + uuid);
-
-                    String name = getPlayerName(uuid);
-
-                    Map<String, Object> entry = new LinkedHashMap<>();
-
-                    entry.put("uuid", uuid);
-                    entry.put("name", name);
-                    entry.put("ttt", tttElo);
-                    entry.put("memory", memoryElo);
-                    entry.put("total", tttElo + memoryElo);
-
-                    elo.add(entry);
                 }
             }
 
+            for (String uuid : uniquePlayers) {
+
+                long tttElo = getElo("ttt.elo::" + uuid);
+                long memoryElo = getElo("mm.elo::" + uuid);
+
+                String name = getPlayerName(uuid);
+
+                Map<String, Object> entry = new LinkedHashMap<>();
+
+                entry.put("uuid", uuid);
+                entry.put("name", name);
+                entry.put("ttt", tttElo);
+                entry.put("memory", memoryElo);
+                entry.put("total", tttElo + memoryElo);
+
+                elo.add(entry);
+            }
+
         } catch (Throwable ex) {
+
             getLogger().warning(
-                    "Could not read Skript ELO variables: " + ex.getMessage()
+                    "Could not read Skript ELO variables: "
+                            + ex.getMessage()
             );
         }
 
         // SORT BY TOTAL ELO
         elo.sort((a, b) -> {
+
             int totalCompare = Long.compare(
                     (long) b.get("total"),
                     (long) a.get("total")
@@ -143,10 +160,12 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
             }
 
             return String.valueOf(a.get("name"))
-                    .compareToIgnoreCase(String.valueOf(b.get("name")));
+                    .compareToIgnoreCase(
+                            String.valueOf(b.get("name"))
+                    );
         });
 
-        // KEEP TOP 10
+        // TOP 10
         List<Map<String, Object>> topElo = new ArrayList<>();
 
         for (int i = 0; i < Math.min(10, elo.size()); i++) {
@@ -183,8 +202,20 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
         cachedJson.set(json);
     }
 
-    private long getElo(String variable) {
+    private boolean isValidUUID(String value) {
+
         try {
+            UUID.fromString(value);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private long getElo(String variable) {
+
+        try {
+
             Object value = Variables.getVariable(
                     variable,
                     null,
@@ -196,7 +227,10 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
             }
 
             if (value != null) {
-                return Math.max(0L, Long.parseLong(value.toString()));
+                return Math.max(
+                        0L,
+                        Long.parseLong(value.toString())
+                );
             }
 
         } catch (Throwable ignored) {
@@ -207,7 +241,24 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
 
     private String getPlayerName(String uuid) {
 
+        // FIRST: GET NAME FROM BUKKIT
         try {
+
+            OfflinePlayer offlinePlayer =
+                    Bukkit.getOfflinePlayer(UUID.fromString(uuid));
+
+            String offlineName = offlinePlayer.getName();
+
+            if (offlineName != null && !offlineName.isBlank()) {
+                return clean(offlineName);
+            }
+
+        } catch (Throwable ignored) {
+        }
+
+        // SECOND: READ STORED SKRIPT NAME
+        try {
+
             Object storedName = Variables.getVariable(
                     "ttt.name::" + uuid,
                     null,
@@ -215,34 +266,51 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
             );
 
             if (storedName != null) {
-                String name = clean(storedName.toString());
 
-                if (!name.isBlank()) {
-                    return name;
+                String raw = storedName.toString();
+
+                // HANDLE ADVENTURE TEXT COMPONENT STRING
+                Pattern pattern = Pattern.compile(
+                        "content='([^']*)'"
+                );
+
+                Matcher matcher = pattern.matcher(raw);
+
+                if (matcher.find()) {
+                    String extracted = clean(matcher.group(1));
+
+                    if (!extracted.isBlank()) {
+                        return extracted;
+                    }
                 }
-            }
 
-            OfflinePlayer offlinePlayer =
-                    Bukkit.getOfflinePlayer(UUID.fromString(uuid));
+                String cleaned = clean(raw);
 
-            if (offlinePlayer.getName() != null) {
-                return clean(offlinePlayer.getName());
+                if (!cleaned.isBlank()
+                        && !cleaned.startsWith("TextComponentImpl")) {
+                    return cleaned;
+                }
             }
 
         } catch (Throwable ignored) {
         }
 
-        return uuid.length() >= 8
-                ? uuid.substring(0, 8)
-                : uuid;
+        return uuid.substring(0, 8);
     }
 
     private String resolve(String placeholder) {
+
         try {
-            return PlaceholderAPI.setPlaceholders(null, placeholder);
+            return PlaceholderAPI.setPlaceholders(
+                    null,
+                    placeholder
+            );
+
         } catch (Throwable ex) {
+
             getLogger().warning(
-                    "Could not resolve " + placeholder + ": " + ex.getMessage()
+                    "Could not resolve " + placeholder +
+                    ": " + ex.getMessage()
             );
 
             return "";
@@ -275,6 +343,7 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
     }
 
     private String clean(String value) {
+
         if (value == null) {
             return "";
         }
@@ -285,7 +354,9 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
     }
 
     private long parseNumber(String value) {
+
         try {
+
             String normalized = value
                     .replace(",", "")
                     .replaceAll("[^0-9.\\-]", "");
@@ -301,7 +372,9 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
         }
     }
 
-    private String entriesJson(List<Map<String, Object>> entries) {
+    private String entriesJson(
+            List<Map<String, Object>> entries
+    ) {
 
         StringBuilder out = new StringBuilder("[");
 
@@ -325,7 +398,9 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
         return out.append(']').toString();
     }
 
-    private String eloJson(List<Map<String, Object>> entries) {
+    private String eloJson(
+            List<Map<String, Object>> entries
+    ) {
 
         StringBuilder out = new StringBuilder("[");
 
@@ -356,6 +431,7 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
     }
 
     private String escape(String value) {
+
         return value
                 .replace("\\", "\\\\")
                 .replace("\"", "\\\"")
@@ -370,8 +446,15 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
 
         try {
 
-            String host = getConfig().getString("host", "0.0.0.0");
-            int port = getConfig().getInt("port", 25599);
+            String host = getConfig().getString(
+                    "host",
+                    "0.0.0.0"
+            );
+
+            int port = getConfig().getInt(
+                    "port",
+                    25599
+            );
 
             server = HttpServer.create(
                     new InetSocketAddress(host, port),
@@ -385,6 +468,7 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
 
             server.setExecutor(
                     Executors.newFixedThreadPool(2, runnable -> {
+
                         Thread thread = new Thread(
                                 runnable,
                                 "SolitariansLeaderboard-HTTP"
@@ -413,7 +497,9 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
     private void handleRequest(HttpExchange exchange)
             throws IOException {
 
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+        if (!"GET".equalsIgnoreCase(
+                exchange.getRequestMethod()
+        )) {
 
             exchange.getResponseHeaders().set("Allow", "GET");
 
@@ -428,7 +514,8 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
 
         if (!accessKey.isBlank()) {
 
-            String query = exchange.getRequestURI().getRawQuery();
+            String query =
+                    exchange.getRequestURI().getRawQuery();
 
             if (query == null
                     || !query.contains("key=" + accessKey)) {
@@ -469,7 +556,10 @@ public final class SolitariansLeaderboardAPI extends JavaPlugin {
                 "no-store"
         );
 
-        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.sendResponseHeaders(
+                status,
+                bytes.length
+        );
 
         try (var stream = exchange.getResponseBody()) {
             stream.write(bytes);
