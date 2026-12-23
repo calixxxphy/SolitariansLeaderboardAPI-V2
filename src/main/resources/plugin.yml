@@ -1,0 +1,6 @@
+name: SolitariansLeaderboardAPI
+version: 2.0.0
+main: com.solitarians.leaderboard.SolitariansLeaderboardAPI
+api-version: '1.21'
+depend: [PlaceholderAPI, Skript]
+description: SOLITARIANS combined ELO, shards and kills leaderboard API.
